@@ -1,6 +1,7 @@
 package com.spawngate.data;
 
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 public class PlayerData {
 
@@ -14,7 +15,7 @@ public class PlayerData {
     private long playtimeSeconds;
 
     // Данные сессии (в памяти)
-    private long sessionJoinTimestamp;
+    private Long playtimeUpdatedAt;
     private long pageOpenTimestamp;
     private long lastWarningTimestamp;
 
@@ -25,7 +26,6 @@ public class PlayerData {
         this.currentRulePage = Math.max(1, currentRulePage);
         this.verified = verified;
         this.playtimeSeconds = playtimeSeconds;
-        this.sessionJoinTimestamp = System.currentTimeMillis();
         this.pageOpenTimestamp = System.currentTimeMillis();
         this.lastWarningTimestamp = 0;
     }
@@ -91,16 +91,22 @@ public class PlayerData {
         this.playtimeSeconds = playtimeSeconds;
     }
 
-    public void addPlaytimeSeconds(long seconds) {
-        this.playtimeSeconds += seconds;
+    public void updatePlaytime(long now) {
+        if (playtimeUpdatedAt == null) {
+            playtimeUpdatedAt = now;
+            return;
+        }
+
+        long seconds = TimeUnit.NANOSECONDS.toSeconds(now - playtimeUpdatedAt);
+        playtimeSeconds += seconds;
+        playtimeUpdatedAt += TimeUnit.SECONDS.toNanos(seconds);
     }
 
-    public long getSessionJoinTimestamp() {
-        return sessionJoinTimestamp;
-    }
-
-    public void setSessionJoinTimestamp(long sessionJoinTimestamp) {
-        this.sessionJoinTimestamp = sessionJoinTimestamp;
+    public void finishPlaytime(long now) {
+        if (playtimeUpdatedAt != null) {
+            updatePlaytime(now);
+            playtimeUpdatedAt = null;
+        }
     }
 
     public long getPageOpenTimestamp() {

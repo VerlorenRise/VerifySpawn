@@ -174,12 +174,14 @@ public class RulesManager {
 
         // На последней странице кулдауна нет - сразу завершаем чтение правил!
         data.setRulesCompleted(true);
+        plugin.getVerificationManager().updatePlaytime(player, data);
         plugin.getDatabaseManager().save(data);
         unfreezePlayer(player);
 
         String discordUrl = plugin.getConfig().getString("verification.discord-url", "https://discord.gg/CAf7PbhZBW");
         String completedMsg = plugin.getConfig().getString("messages.rules-completed", "<green>Правила прочитаны!</green>")
-                .replace("<discord>", discordUrl);
+                .replace("<discord>", discordUrl)
+                .replace("<hours>", Long.toString(plugin.getVerificationManager().getTargetSeconds() / 3600L));
         player.sendMessage(MiniMessage.miniMessage().deserialize(completedMsg));
     }
 

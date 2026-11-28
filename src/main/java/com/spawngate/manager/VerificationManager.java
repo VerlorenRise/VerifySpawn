@@ -2,6 +2,7 @@ package com.spawngate.manager;
 
 import com.spawngate.SpawnGatePlugin;
 import com.spawngate.data.PlayerData;
+import com.spawngate.hook.LuckPermsHook;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import org.bukkit.Bukkit;
@@ -13,6 +14,20 @@ public class VerificationManager {
 
     public VerificationManager(SpawnGatePlugin plugin) {
         this.plugin = plugin;
+    }
+
+    public long getTargetSeconds() {
+        return plugin.getConfig().getLong("verification.auto-verify-hours", 3) * 3600L;
+    }
+
+    public boolean updatePlaytime(Player player, PlayerData data) {
+        long now = System.nanoTime();
+        if (data.isRulesCompleted() && !data.isVerified() && plugin.getAuthMeHook().isAuthenticated(player)) {
+            data.updatePlaytime(now);
+            return true;
+        }
+        data.finishPlaytime(now);
+        return false;
     }
 
     public boolean verify(String username, boolean notify) {
@@ -41,6 +56,7 @@ public class VerificationManager {
                 && plugin.getAuthMeHook().isAuthenticated(onlinePlayer);
         String previousAdministrator = data.getVerifiedBy();
         boolean previousPending = data.isVerificationNotificationPending();
+        data.finishPlaytime(System.nanoTime());
         data.setVerified(true);
         data.setVerifiedBy(administrator);
         data.setVerificationNotificationPending(notify && !canNotifyNow);
@@ -52,7 +68,8 @@ public class VerificationManager {
         }
 
         // Интеграция с LuckPerms
-        plugin.getLuckPermsHook().addVerification(data.getUuid());
+        LuckPermsHook luckPerms = plugin.getLuckPermsHook();
+        if (luckPerms != null) luckPerms.addVerification(data.getUuid());
 
         // Оповещение игрока, если он онлайн
         if (canNotifyNow && notify) {
@@ -93,13 +110,17 @@ public class VerificationManager {
         }
 
         // Снятие группы/права LuckPerms
-        plugin.getLuckPermsHook().removeVerification(data.getUuid());
+        LuckPermsHook luckPerms = plugin.getLuckPermsHook();
+        if (luckPerms != null) luckPerms.removeVerification(data.getUuid());
 
         // Оповещение игрока
         Player onlinePlayer = Bukkit.getPlayer(data.getUuid());
-        if (onlinePlayer != null && onlinePlayer.isOnline() && notify) {
-            String msg = plugin.getConfig().getString("messages.manual-unverified", "<red>Верификация отозвана!</red>");
-            onlinePlayer.sendMessage(MiniMessage.miniMessage().deserialize(msg));
+        if (onlinePlayer != null && onlinePlayer.isOnline()) {
+            updatePlaytime(onlinePlayer, data);
+            if (notify) {
+                String msg = plugin.getConfig().getString("messages.manual-unverified", "<red>Верификация отозвана!</red>");
+                onlinePlayer.sendMessage(MiniMessage.miniMessage().deserialize(msg));
+            }
         }
 
         return true;
@@ -112,7 +133,7 @@ public class VerificationManager {
 
         String message = plugin.getConfig().getString("messages.offline-verified",
                 "<green>Пока вы были офлайн, администратор <admin> выдал вам верификацию. " +
-                        "Ограничения на спавне сняты!</green>");
+                        "Ограничения гостевого режима сняты!</green>");
         sendVerificationMessage(player, message, data.getVerifiedBy());
         data.setVerificationNotificationPending(false);
         plugin.getDatabaseManager().save(data);
@@ -125,13 +146,19 @@ public class VerificationManager {
     }
 
     public void triggerAutoVerify(Player player, PlayerData data) {
+        data.finishPlaytime(System.nanoTime());
         data.setVerified(true);
         data.setVerifiedBy(null);
         data.setVerificationNotificationPending(false);
-        plugin.getDatabaseManager().save(data);
-        plugin.getLuckPermsHook().addVerification(player.getUniqueId());
+        if (!plugin.getDatabaseManager().save(data)) {
+            data.setVerified(false);
+            return;
+        }
+        LuckPermsHook luckPerms = plugin.getLuckPermsHook();
+        if (luckPerms != null) luckPerms.addVerification(player.getUniqueId());
 
         String msg = plugin.getConfig().getString("messages.auto-verified", "<green>Поздравляем с авто-верификацией!</green>");
-        player.sendMessage(MiniMessage.miniMessage().deserialize(msg));
+        player.sendMessage(MiniMessage.miniMessage().deserialize(
+                msg.replace("<hours>", Long.toString(getTargetSeconds() / 3600L))));
     }
 }

@@ -22,11 +22,14 @@ public class PlayerConnectionListener implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         PlayerData data = plugin.getDatabaseManager().getOrLoad(player.getUniqueId(), player.getName());
-        data.setSessionJoinTimestamp(System.currentTimeMillis());
+        plugin.getVerificationManager().updatePlaytime(player, data);
 
         // Проверяем также восстановленные AuthMe-сессии без повторного /login.
-        Bukkit.getScheduler().runTaskLater(plugin, () ->
-                plugin.getVerificationManager().sendPendingNotification(player), 6L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!player.isOnline()) return;
+            plugin.getVerificationManager().updatePlaytime(player, data);
+            plugin.getVerificationManager().sendPendingNotification(player);
+        }, 6L);
 
         // Если AuthMe отсутствует на сервере, правила открываются сразу при входе
         if (!plugin.getAuthMeHook().isEnabled()) {
@@ -45,9 +48,7 @@ public class PlayerConnectionListener implements Listener {
         PlayerData data = plugin.getDatabaseManager().getCached(player.getUniqueId());
 
         if (data != null) {
-            long now = System.currentTimeMillis();
-            long sessionSec = Math.max(0, (now - data.getSessionJoinTimestamp()) / 1000L);
-            data.addPlaytimeSeconds(sessionSec);
+            data.finishPlaytime(System.nanoTime());
             plugin.getDatabaseManager().unload(player.getUniqueId());
         }
 

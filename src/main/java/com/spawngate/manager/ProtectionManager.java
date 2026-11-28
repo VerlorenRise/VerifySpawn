@@ -4,47 +4,66 @@ import com.spawngate.SpawnGatePlugin;
 import com.spawngate.data.PlayerData;
 import com.spawngate.util.TimeFormatter;
 import net.kyori.adventure.text.minimessage.MiniMessage;
-import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
-
-import java.util.List;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 
 public class ProtectionManager {
 
     private final SpawnGatePlugin plugin;
+    private final NamespacedKey entityOwnerKey;
 
     public ProtectionManager(SpawnGatePlugin plugin) {
         this.plugin = plugin;
+        this.entityOwnerKey = new NamespacedKey(plugin, "placed_by");
     }
 
-    /**
-     * Квадратная зона: по 200 блоков от центра по X и Z, независимо от высоты.
-     */
-    public boolean isInSpawnZone(Location loc) {
-        if (loc == null || loc.getWorld() == null) return false;
+    public String getPlacedBy(Block block) {
+        return block.getChunk().getPersistentDataContainer().get(blockKey(block), PersistentDataType.STRING);
+    }
 
-        boolean allWorlds = plugin.getConfig().getBoolean("spawn.all-worlds", true);
-        if (!allWorlds) {
-            List<String> allowedWorlds = plugin.getConfig().getStringList("spawn.worlds");
-            if (!allowedWorlds.contains(loc.getWorld().getName())) {
-                return false;
-            }
+    public void setPlacedBy(Block block, String owner) {
+        setOwner(block.getChunk().getPersistentDataContainer(), blockKey(block), owner);
+    }
+
+    public String getPlacedBy(Entity entity) {
+        return entity.getPersistentDataContainer().get(entityOwnerKey, PersistentDataType.STRING);
+    }
+
+    public void setPlacedBy(Entity entity, String owner) {
+        setOwner(entity.getPersistentDataContainer(), entityOwnerKey, owner);
+    }
+
+    private NamespacedKey blockKey(Block block) {
+        // Chunk storage already identifies the world and chunk.
+        String position = "placed/" + (block.getX() & 15) + "/" + block.getY() + "/" + (block.getZ() & 15);
+        return new NamespacedKey(entityOwnerKey.getNamespace(), position);
+    }
+
+    private void setOwner(PersistentDataContainer data, NamespacedKey key, String owner) {
+        if (owner != null) {
+            data.set(key, PersistentDataType.STRING, owner);
+        } else if (data.has(key, PersistentDataType.STRING)) {
+            data.remove(key);
         }
-
-        int centerX = plugin.getConfig().getInt("spawn.center-x", 0);
-        int centerZ = plugin.getConfig().getInt("spawn.center-z", 0);
-        int radius = plugin.getConfig().getInt("spawn.radius", 200);
-
-        int deltaX = Math.abs(loc.getBlockX() - centerX);
-        int deltaZ = Math.abs(loc.getBlockZ() - centerZ);
-
-        return deltaX <= radius && deltaZ <= radius;
     }
 
-    /**
-     * Проверка: ограничен ли игрок в зоне спавна
-     */
-    public boolean isRestricted(Player player) {
+    public boolean isProtectedFrom(Player player, Block block) {
+        return isProtectedFrom(player, getPlacedBy(block));
+    }
+
+    public boolean isProtectedFrom(Player player, Entity entity) {
+        return isProtectedFrom(player, getPlacedBy(entity));
+    }
+
+    private boolean isProtectedFrom(Player player, String owner) {
+        return owner != null && !owner.equals(player.getUniqueId().toString()) && isRestricted(player);
+    }
+
+    private boolean isRestricted(Player player) {
         if (player.hasPermission("spawngate.bypass") || player.isOp()) {
             return false;
         }
@@ -57,24 +76,16 @@ public class ProtectionManager {
         return !data.isVerified();
     }
 
-    /**
-     * Отправка приватного предупреждения в чат с кулдауном 5 секунд
-     */
     public void sendRestrictedWarning(Player player) {
         PlayerData data = plugin.getDatabaseManager().getOrLoad(player.getUniqueId(), player.getName());
         long cooldownSec = plugin.getConfig().getLong("verification.message-cooldown-seconds", 5);
-
         if (!data.checkAndSetWarningCooldown(cooldownSec * 1000L)) {
-            return; // Кулдаун еще не прошел
+            return;
         }
 
-        long autoHours = plugin.getConfig().getLong("verification.auto-verify-hours", 48);
-        long targetSeconds = autoHours * 3600L;
-        long remainingSeconds = Math.max(0, targetSeconds - data.getPlaytimeSeconds());
+        long remainingSeconds = Math.max(0, plugin.getVerificationManager().getTargetSeconds() - data.getPlaytimeSeconds());
         String formattedRemaining = TimeFormatter.formatRemainingTime(remainingSeconds);
-
         String discordUrl = plugin.getConfig().getString("verification.discord-url", "https://discord.gg/CAf7PbhZBW");
-
         String template = plugin.getConfig().getString("messages.spawn-restricted", "");
         String formattedMsg = template
                 .replace("<discord>", discordUrl)

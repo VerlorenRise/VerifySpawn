@@ -3,6 +3,7 @@ package com.spawngate.listener;
 import com.spawngate.SpawnGatePlugin;
 import com.spawngate.data.PlayerData;
 import fr.xephi.authme.events.LoginEvent;
+import fr.xephi.authme.events.LogoutEvent;
 import fr.xephi.authme.events.RegisterEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -28,12 +29,18 @@ public class AuthMeListener implements Listener {
         handleAuthenticated(event.getPlayer());
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onLogout(LogoutEvent event) {
+        PlayerData data = plugin.getDatabaseManager().getCached(event.getPlayer().getUniqueId());
+        if (data != null) data.finishPlaytime(System.nanoTime());
+    }
+
     private void handleAuthenticated(Player player) {
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (!player.isOnline()) return;
 
             PlayerData data = plugin.getDatabaseManager().getOrLoad(player.getUniqueId(), player.getName());
-            data.setSessionJoinTimestamp(System.currentTimeMillis());
+            plugin.getVerificationManager().updatePlaytime(player, data);
 
             // Если правила еще не прочитаны — только теперь блокируем игрока и выводим правила в чат!
             if (!data.isRulesCompleted()) {

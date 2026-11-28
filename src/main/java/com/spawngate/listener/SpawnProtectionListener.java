@@ -1,156 +1,254 @@
 package com.spawngate.listener;
 
-import com.spawngate.SpawnGatePlugin;
+import com.destroystokyo.paper.event.block.BlockDestroyEvent;
+import com.spawngate.manager.ProtectionManager;
 import org.bukkit.Material;
-import org.bukkit.Tag;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.DoubleChest;
+import org.bukkit.block.PistonMoveReaction;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
+import org.bukkit.event.Cancellable;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockMultiPlaceEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.LeavesDecayEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
+import org.bukkit.event.hanging.HangingPlaceEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
+import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 public class SpawnProtectionListener implements Listener {
 
-    private final SpawnGatePlugin plugin;
+    private final ProtectionManager protection;
 
-    public SpawnProtectionListener(SpawnGatePlugin plugin) {
-        this.plugin = plugin;
+    public SpawnProtectionListener(ProtectionManager protection) {
+        this.protection = protection;
     }
 
-    /**
-     * Блокировка разрушения блоков на спавне
-     */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
-        if (plugin.getProtectionManager().isRestricted(player) &&
-                plugin.getProtectionManager().isInSpawnZone(event.getBlock().getLocation())) {
-            event.setCancelled(true);
-            plugin.getProtectionManager().sendRestrictedWarning(player);
-        }
+        deny(event, player, protection.isProtectedFrom(player, event.getBlock()));
     }
 
-    /**
-     * Блокировка установки блоков на спавне
-     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void forgetBrokenBlock(BlockBreakEvent event) {
+        protection.setPlacedBy(event.getBlock(), null);
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onBlockPlace(BlockPlaceEvent event) {
+    public void onBlockReplace(BlockPlaceEvent event) {
         Player player = event.getPlayer();
-        if (plugin.getProtectionManager().isRestricted(player) &&
-                plugin.getProtectionManager().isInSpawnZone(event.getBlock().getLocation())) {
-            event.setCancelled(true);
-            plugin.getProtectionManager().sendRestrictedWarning(player);
+        // The world already has the new block. Check the ownership at each replaced position.
+        boolean protectedBlock = replacedBlocks(event).stream()
+                .anyMatch(state -> !state.getType().isAir() && protection.isProtectedFrom(player, state.getBlock()));
+        deny(event, player, protectedBlock);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void recordPlacement(BlockPlaceEvent event) {
+        if (!event.canBuild()) return;
+        String owner = event.getPlayer().getUniqueId().toString();
+        for (BlockState state : replacedBlocks(event)) {
+            protection.setPlacedBy(state.getBlock(), owner);
         }
     }
 
-    /**
-     * Блокировка взаимодействия с контейнерами и миром (кроме открытия дверей!)
-     */
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onInteract(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
+    private List<BlockState> replacedBlocks(BlockPlaceEvent event) {
+        if (event instanceof BlockMultiPlaceEvent multiPlace) {
+            return multiPlace.getReplacedBlockStates();
+        }
+        return List.of(event.getBlockReplacedState());
+    }
 
-        if (!plugin.getProtectionManager().isRestricted(player)) {
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onInteract(PlayerInteractEvent event) {
+        Block clicked = event.getClickedBlock();
+        Player player = event.getPlayer();
+        if (clicked == null || !protection.isProtectedFrom(player, clicked)) return;
+
+        if (event.getAction() == Action.RIGHT_CLICK_BLOCK
+                && player.isSneaking() && event.getMaterial().isBlock()) {
+            // Let the held block be placed adjacent to the protected block.
+            event.setUseInteractedBlock(Event.Result.DENY);
             return;
         }
+        deny(event, player, true);
+    }
 
-        Block clicked = event.getClickedBlock();
-        if (clicked != null && plugin.getProtectionManager().isInSpawnZone(clicked.getLocation())) {
-
-            // Разрешено: открытие дверей любого типа (деревянные, железные и т.д.)
-            if (isDoor(clicked.getType())) {
-                return;
-            }
-
-            // Любые другие блоки (сундуки, бочки, печи, воронки, кнопки, рычаги и т.д.) блокируем
-            if (event.getAction() == Action.RIGHT_CLICK_BLOCK || event.getAction() == Action.LEFT_CLICK_BLOCK) {
-                event.setCancelled(true);
-                plugin.getProtectionManager().sendRestrictedWarning(player);
-                return;
-            }
-        }
-
-        // Защита от разливания жидкостей / использования ведер
-        if (plugin.getProtectionManager().isInSpawnZone(player.getLocation())) {
-            Material hand = event.getMaterial();
-            if (hand == Material.LAVA_BUCKET || hand == Material.WATER_BUCKET ||
-                    hand == Material.FLINT_AND_STEEL || hand == Material.FIRE_CHARGE) {
-                event.setCancelled(true);
-                plugin.getProtectionManager().sendRestrictedWarning(player);
-            }
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onInventoryOpen(InventoryOpenEvent event) {
+        if (!(event.getPlayer() instanceof Player player)) return;
+        if (event.getInventory().getHolder() instanceof DoubleChest chest) {
+            // A double chest can be opened by clicking either half.
+            boolean protectedHalf = Stream.of(chest.getLeftSide(), chest.getRightSide())
+                    .anyMatch(side -> side instanceof BlockState state && protection.isProtectedFrom(player, state.getBlock()));
+            deny(event, player, protectedHalf);
         }
     }
 
-    /**
-     * Блокировка выливания ведер
-     */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketEmpty(PlayerBucketEmptyEvent event) {
         Player player = event.getPlayer();
-        if (plugin.getProtectionManager().isRestricted(player) &&
-                plugin.getProtectionManager().isInSpawnZone(event.getBlock().getLocation())) {
-            event.setCancelled(true);
-            plugin.getProtectionManager().sendRestrictedWarning(player);
-        }
+        deny(event, player, protection.isProtectedFrom(player, event.getBlock()));
     }
 
-    /**
-     * Блокировка зачерпывания ведрами
-     */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
         Player player = event.getPlayer();
-        if (plugin.getProtectionManager().isRestricted(player) &&
-                plugin.getProtectionManager().isInSpawnZone(event.getBlock().getLocation())) {
-            event.setCancelled(true);
-            plugin.getProtectionManager().sendRestrictedWarning(player);
+        deny(event, player, protection.isProtectedFrom(player, event.getBlock()));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityPlace(EntityPlaceEvent event) {
+        if (event.getPlayer() != null) {
+            protection.setPlacedBy(event.getEntity(), event.getPlayer().getUniqueId().toString());
         }
     }
 
-    /**
-     * Блокировка взаимодействия со стойками для брони, рамками, жителями и т.д.
-     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onHangingPlace(HangingPlaceEvent event) {
+        if (event.getPlayer() != null) {
+            protection.setPlacedBy(event.getEntity(), event.getPlayer().getUniqueId().toString());
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
         Player player = event.getPlayer();
-        if (plugin.getProtectionManager().isRestricted(player) &&
-                plugin.getProtectionManager().isInSpawnZone(event.getRightClicked().getLocation())) {
-            event.setCancelled(true);
-            plugin.getProtectionManager().sendRestrictedWarning(player);
-        }
+        deny(event, player, protection.isProtectedFrom(player, event.getRightClicked()));
     }
 
-    /**
-     * Блокировка сбивания рамок и картин
-     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onInteractAtEntity(PlayerInteractAtEntityEvent event) {
+        onInteractEntity(event);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onManipulateArmorStand(PlayerArmorStandManipulateEvent event) {
+        onInteractEntity(event);
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onHangingBreak(HangingBreakByEntityEvent event) {
-        if (event.getRemover() instanceof Player player) {
-            if (plugin.getProtectionManager().isRestricted(player) &&
-                    plugin.getProtectionManager().isInSpawnZone(event.getEntity().getLocation())) {
-                event.setCancelled(true);
-                plugin.getProtectionManager().sendRestrictedWarning(player);
-            }
+        denyDamage(event, event.getRemover(), event.getEntity());
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onEntityDamage(EntityDamageByEntityEvent event) {
+        denyDamage(event, event.getDamager(), event.getEntity());
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onVehicleDamage(VehicleDamageEvent event) {
+        denyDamage(event, event.getAttacker(), event.getVehicle());
+    }
+
+    private void denyDamage(Cancellable event, Entity attacker, Entity target) {
+        Object source = attacker instanceof Projectile projectile ? projectile.getShooter() : attacker;
+        if (source instanceof Player player) {
+            deny(event, player, protection.isProtectedFrom(player, target));
         }
     }
 
-    /**
-     * Вспомогательный метод для проверки, является ли материал дверью
-     */
-    private boolean isDoor(Material material) {
-        if (material == null) return false;
-        try {
-            return Tag.DOORS.isTagged(material) || material.name().endsWith("_DOOR");
-        } catch (Throwable t) {
-            return material.name().endsWith("_DOOR");
+    private void deny(Cancellable event, Player player, boolean protectedObject) {
+        if (!protectedObject) return;
+        event.setCancelled(true);
+        protection.sendRestrictedWarning(player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockDestroy(BlockDestroyEvent event) {
+        protection.setPlacedBy(event.getBlock(), null);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockBurn(BlockBurnEvent event) {
+        protection.setPlacedBy(event.getBlock(), null);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onLeavesDecay(LeavesDecayEvent event) {
+        protection.setPlacedBy(event.getBlock(), null);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockExplosion(BlockExplodeEvent event) {
+        forgetBlocks(event.blockList());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityExplosion(EntityExplodeEvent event) {
+        forgetBlocks(event.blockList());
+    }
+
+    private void forgetBlocks(List<Block> blocks) {
+        for (Block block : blocks) {
+            protection.setPlacedBy(block, null);
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityChangeBlock(EntityChangeBlockEvent event) {
+        Block block = event.getBlock();
+        if (event.getEntity() instanceof FallingBlock falling) {
+            if (event.getTo().isAir() || event.getTo() == Material.WATER) {
+                protection.setPlacedBy(falling, protection.getPlacedBy(block));
+            } else {
+                protection.setPlacedBy(block, protection.getPlacedBy(falling));
+                return;
+            }
+        }
+        protection.setPlacedBy(block, null);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPistonExtend(BlockPistonExtendEvent event) {
+        moveBlocks(event.getBlocks(), event.getDirection());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPistonRetract(BlockPistonRetractEvent event) {
+        moveBlocks(event.getBlocks(), event.getDirection());
+    }
+
+    private void moveBlocks(List<Block> blocks, BlockFace direction) {
+        Map<Block, String> moved = new HashMap<>();
+        for (Block block : blocks) {
+            if (block.getPistonMoveReaction() != PistonMoveReaction.BREAK) {
+                moved.put(block.getRelative(direction), protection.getPlacedBy(block));
+            }
+            protection.setPlacedBy(block, null);
+        }
+        moved.forEach(protection::setPlacedBy);
     }
 }

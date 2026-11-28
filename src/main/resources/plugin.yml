@@ -3,7 +3,7 @@ version: ${project.version}
 main: com.spawngate.SpawnGatePlugin
 api-version: '1.20'
 author: Antigravity
-description: Обязательное чтение правил, защита зоны спавна и авто-верификация для Purpur
+description: Обязательное чтение правил, защита поставленных игроками блоков и авто-верификация для Purpur
 softdepend:
   - AuthMe
   - LuckPerms
@@ -30,5 +30,5 @@ permissions:
     description: Полный доступ к управлению верификацией и плагином
     default: op
   spawngate.bypass:
-    description: Обход ограничений зоны спавна без верификации
+    description: Обход ограничений гостевого режима без верификации
     default: op

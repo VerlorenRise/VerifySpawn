@@ -6,11 +6,11 @@
 
     <groupId>com.spawngate</groupId>
     <artifactId>SpawnGate</artifactId>
-    <version>1.0.1</version>
+    <version>1.0.2</version>
     <packaging>jar</packaging>
 
     <name>SpawnGate</name>
-    <description>Плагин для обязательного чтения правил, защиты спавна и авто-верификации</description>
+    <description>Плагин для обязательного чтения правил, защиты построек и авто-верификации</description>
 
     <properties>
         <java.version>21</java.version>

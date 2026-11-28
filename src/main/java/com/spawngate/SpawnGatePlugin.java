@@ -3,6 +3,7 @@ package com.spawngate;
 import com.spawngate.command.RulesCommand;
 import com.spawngate.command.SpawnGateCommand;
 import com.spawngate.command.VerifyCommand;
+import com.spawngate.data.PlayerData;
 import com.spawngate.database.DatabaseManager;
 import com.spawngate.hook.AuthMeHook;
 import com.spawngate.hook.LuckPermsHook;
@@ -43,7 +44,9 @@ public class SpawnGatePlugin extends JavaPlugin {
 
         // Инициализация хуков
         this.authMeHook = new AuthMeHook(this);
-        this.luckPermsHook = new LuckPermsHook(this);
+        if (getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
+            this.luckPermsHook = new LuckPermsHook(this);
+        }
 
         // Инициализация менеджеров
         this.rulesManager = new RulesManager(this);
@@ -56,7 +59,7 @@ public class SpawnGatePlugin extends JavaPlugin {
         PluginManager pm = getServer().getPluginManager();
         pm.registerEvents(new PlayerConnectionListener(this), this);
         pm.registerEvents(new RuleFreezeListener(this), this);
-        pm.registerEvents(new SpawnProtectionListener(this), this);
+        pm.registerEvents(new SpawnProtectionListener(protectionManager), this);
 
         // Если есть AuthMe, регистрируем отдельный AuthMe-слушатель
         if (authMeHook.isEnabled()) {
@@ -79,8 +82,8 @@ public class SpawnGatePlugin extends JavaPlugin {
         Objects.requireNonNull(getCommand("spawngate")).setTabCompleter(sgCmd);
 
         // Запуск задачи отслеживания наигранного времени (каждые 20 секунд = 400 тиков)
-        this.playtimeTask = new PlaytimeTask(this, 20L);
-        this.playtimeTask.runTaskTimerAsynchronously(this, 400L, 400L);
+        this.playtimeTask = new PlaytimeTask(this);
+        this.playtimeTask.runTaskTimer(this, 400L, 400L);
 
         getLogger().info("=========================================");
         getLogger().info(" SpawnGate v" + getDescription().getVersion() + " успешно запущен!");
@@ -104,6 +107,11 @@ public class SpawnGatePlugin extends JavaPlugin {
         }
 
         if (databaseManager != null) {
+            long now = System.nanoTime();
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                PlayerData data = databaseManager.getCached(player.getUniqueId());
+                if (data != null) data.finishPlaytime(now);
+            }
             databaseManager.close();
         }
 
@@ -118,18 +126,41 @@ public class SpawnGatePlugin extends JavaPlugin {
     }
 
     private void upgradeConfig() {
-        if (getConfig().getInt("config-version", 1) >= 2) return;
+        var config = getConfig();
+        if (config.getInt("config-version", 1) >= 3) return;
 
-        // Старый стандартный радиус меняем один раз; пользовательские значения сохраняем.
-        if (getConfig().getInt("spawn.radius", 300) == 300) {
-            getConfig().set("spawn.radius", 200);
-            String restricted = getConfig().getString("messages.spawn-restricted", "");
-            getConfig().set("messages.spawn-restricted", restricted.replace("300×300", "по 200 блоков от центра, квадрат 400×400"));
-            String completed = getConfig().getString("messages.rules-completed", "");
-            getConfig().set("messages.rules-completed", completed.replace("300 блоков от 0, 0", "200 блоков от центра"));
+        config.set("spawn", null);
+        if (config.getLong("verification.auto-verify-hours", 48) == 48) {
+            config.set("verification.auto-verify-hours", 3);
         }
-        getConfig().set("config-version", 2);
+
+        updateMessage("spawn-restricted", "<red><b>✖ Взаимодействие со спавном заблокировано!</b></red>",
+                "<red><b>✖ Этот блок или предмет поставил другой игрок.</b></red>");
+        updateMessage("spawn-restricted", "(?m)^ *<gray>Вы находитесь в зоне спавна .*?</gray>\\R", "");
+        updateMessage("spawn-restricted", "Чтобы взаимодействовать со спавном, подайте заявку в нашем Discord:",
+                "Для верификации подайте заявку в нашем Discord.");
+        updateMessage("rules-completed", "Вам открыт доступ к выживанию за пределами зоны спавна \\(.*?\\)\\.",
+                "Вам открыт доступ к выживанию. Гостям доступны свои блоки и блоки, созданные миром.");
+        updateMessage("rules-completed", "48 часов для снятия ограничений на спавне",
+                "<b><hours> ч.</b> для автоматической верификации");
+        updateMessage("auto-verified", "48 часов", "<hours> ч.");
+        updateMessage("auto-verified", "Все ограничения на спавне для вас полностью сняты\\.", "Ограничения гостевого режима сняты.");
+        updateMessage("manual-verified", "Ограничения на спавне сняты\\.", "Ограничения гостевого режима сняты.");
+        updateMessage("offline-verified", "Ограничения на спавне сняты\\.", "Ограничения гостевого режима сняты.");
+        updateMessage("manual-unverified", "Ограничения в зоне спавна снова действуют\\.",
+                "Гостевой режим снова действует.");
+
+        config.set("config-version", 3);
         saveConfig();
+    }
+
+    private void updateMessage(String key, String oldText, String replacement) {
+        String path = "messages." + key;
+        String original = getConfig().getString(path);
+        if (original != null) {
+            String updated = original.replaceAll(oldText, replacement);
+            if (!updated.equals(original)) getConfig().set(path, updated);
+        }
     }
 
     public DatabaseManager getDatabaseManager() {
