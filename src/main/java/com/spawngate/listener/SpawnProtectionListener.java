@@ -2,8 +2,6 @@ package com.spawngate.listener;
 
 import com.destroystokyo.paper.event.block.BlockDestroyEvent;
 import com.spawngate.manager.ProtectionManager;
-import com.spawngate.manager.ProtectionManager.Access;
-import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -42,11 +40,11 @@ import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.vehicle.VehicleDamageEvent;
-import org.bukkit.inventory.InventoryHolder;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 public class SpawnProtectionListener implements Listener {
 
@@ -59,7 +57,7 @@ public class SpawnProtectionListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
-        deny(event, player, protection.access(player, event.getBlock()));
+        deny(event, player, protection.isProtectedFrom(player, event.getBlock()));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -71,9 +69,9 @@ public class SpawnProtectionListener implements Listener {
     public void onBlockReplace(BlockPlaceEvent event) {
         Player player = event.getPlayer();
         // The world already has the new block. Check the ownership at each replaced position.
-        for (BlockState state : replacedBlocks(event)) {
-            if (!state.getType().isAir() && deny(event, player, protection.access(player, state.getBlock()))) return;
-        }
+        boolean protectedBlock = replacedBlocks(event).stream()
+                .anyMatch(state -> !state.getType().isAir() && protection.isProtectedFrom(player, state.getBlock()));
+        deny(event, player, protectedBlock);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -96,9 +94,7 @@ public class SpawnProtectionListener implements Listener {
     public void onInteract(PlayerInteractEvent event) {
         Block clicked = event.getClickedBlock();
         Player player = event.getPlayer();
-        if (clicked == null) return;
-        Access access = protection.access(player, clicked);
-        if (access == Access.ALLOWED) return;
+        if (clicked == null || !protection.isProtectedFrom(player, clicked)) return;
 
         if (event.getAction() == Action.RIGHT_CLICK_BLOCK
                 && player.isSneaking() && event.getMaterial().isBlock()) {
@@ -106,34 +102,30 @@ public class SpawnProtectionListener implements Listener {
             event.setUseInteractedBlock(Event.Result.DENY);
             return;
         }
-        deny(event, player, access);
+        deny(event, player, true);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInventoryOpen(InventoryOpenEvent event) {
         if (!(event.getPlayer() instanceof Player player)) return;
-        InventoryHolder holder = event.getInventory().getHolder();
-        if (holder instanceof DoubleChest chest) {
-            if (!denyInventory(event, player, chest.getLeftSide())) denyInventory(event, player, chest.getRightSide());
-        } else {
-            denyInventory(event, player, holder);
+        if (event.getInventory().getHolder() instanceof DoubleChest chest) {
+            // A double chest can be opened by clicking either half.
+            boolean protectedHalf = Stream.of(chest.getLeftSide(), chest.getRightSide())
+                    .anyMatch(side -> side instanceof BlockState state && protection.isProtectedFrom(player, state.getBlock()));
+            deny(event, player, protectedHalf);
         }
-    }
-
-    private boolean denyInventory(InventoryOpenEvent event, Player player, InventoryHolder holder) {
-        return holder instanceof BlockState state && deny(event, player, protection.access(player, state.getBlock()));
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketEmpty(PlayerBucketEmptyEvent event) {
         Player player = event.getPlayer();
-        deny(event, player, protection.access(player, event.getBlock()));
+        deny(event, player, protection.isProtectedFrom(player, event.getBlock()));
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
         Player player = event.getPlayer();
-        deny(event, player, protection.access(player, event.getBlock()));
+        deny(event, player, protection.isProtectedFrom(player, event.getBlock()));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -153,7 +145,7 @@ public class SpawnProtectionListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
         Player player = event.getPlayer();
-        deny(event, player, protection.access(player, event.getRightClicked()));
+        deny(event, player, protection.isProtectedFrom(player, event.getRightClicked()));
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -184,19 +176,14 @@ public class SpawnProtectionListener implements Listener {
     private void denyDamage(Cancellable event, Entity attacker, Entity target) {
         Object source = attacker instanceof Projectile projectile ? projectile.getShooter() : attacker;
         if (source instanceof Player player) {
-            deny(event, player, protection.access(player, target));
+            deny(event, player, protection.isProtectedFrom(player, target));
         }
     }
 
-    private boolean deny(Cancellable event, Player player, Access access) {
-        if (access == Access.ALLOWED) return false;
+    private void deny(Cancellable event, Player player, boolean protectedObject) {
+        if (!protectedObject) return;
         event.setCancelled(true);
-        if (access == Access.LOADING) {
-            player.sendActionBar(Component.text("Проверяем историю блоков. Повторите действие через секунду."));
-        } else {
-            protection.sendRestrictedWarning(player);
-        }
-        return true;
+        protection.sendRestrictedWarning(player);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

@@ -7,7 +7,6 @@ description: Обязательное чтение правил, защита п
 softdepend:
   - AuthMe
   - LuckPerms
-  - CoreProtect
 
 commands:
   verify:

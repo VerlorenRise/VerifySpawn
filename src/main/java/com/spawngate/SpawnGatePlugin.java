@@ -53,12 +53,6 @@ public class SpawnGatePlugin extends JavaPlugin {
         this.rulesManager.load();
 
         this.protectionManager = new ProtectionManager(this);
-        var coreProtect = getServer().getPluginManager().getPlugin("CoreProtect");
-        if (coreProtect != null && coreProtect.isEnabled()) {
-            protectionManager.enableHistory(coreProtect);
-        } else {
-            getLogger().info("CoreProtect отсутствует. Владельцы блоков учитываются с момента установки SpawnGate.");
-        }
         this.verificationManager = new VerificationManager(this);
 
         // Регистрация слушателей событий
