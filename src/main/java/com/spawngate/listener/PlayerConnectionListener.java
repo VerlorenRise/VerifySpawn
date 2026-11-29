@@ -24,6 +24,8 @@ public class PlayerConnectionListener implements Listener {
         PlayerData data = plugin.getDatabaseManager().getOrLoad(player.getUniqueId(), player.getName());
         plugin.getVerificationManager().updatePlaytime(player, data);
 
+        plugin.getProtectionManager().prepareHistory(player);
+
         // Проверяем также восстановленные AuthMe-сессии без повторного /login.
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (!player.isOnline()) return;

@@ -77,14 +77,20 @@ class SpawnProtectionTest {
 
         // A new manager reads the ownership already saved in the chunk.
         ProtectionManager reloaded = new ProtectionManager(plugin);
-        assertTrue(reloaded.isProtectedFrom(otherGuest, chest));
-        assertFalse(reloaded.isProtectedFrom(guest, chest));
+        assertEquals(ProtectionManager.Access.FOREIGN, reloaded.access(otherGuest, chest));
+        assertEquals(ProtectionManager.Access.ALLOWED, reloaded.access(guest, chest));
 
         BlockBreakEvent ownedBreak = breakBlock(listener, chest, guest);
         assertFalse(ownedBreak.isCancelled());
         listener.forgetBrokenBlock(ownedBreak);
         assertFalse(interact(listener, chest, otherGuest).isCancelled());
         assertNull(protection.getPlacedBy(chest));
+
+        // CoreProtect can have a name for a player whose UUID is no longer in the server cache.
+        protection.setPlacedBy(chest, "name:gUeSt");
+        assertEquals(ProtectionManager.Access.ALLOWED, protection.access(guest, chest));
+        assertEquals(ProtectionManager.Access.FOREIGN, protection.access(otherGuest, chest));
+        assertEquals(ProtectionManager.Access.ALLOWED, protection.access(verified, chest));
     }
 
     @Test void oldDefaultMigratesToThreeHoursAndRefreshesMessagesOnce() throws Exception {

@@ -2,9 +2,11 @@ package com.spawngate.manager;
 
 import com.spawngate.SpawnGatePlugin;
 import com.spawngate.data.PlayerData;
+import com.spawngate.hook.CoreProtectHistory;
 import com.spawngate.util.TimeFormatter;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.NamespacedKey;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -13,6 +15,9 @@ import org.bukkit.persistence.PersistentDataType;
 
 public class ProtectionManager {
 
+    public enum Access { ALLOWED, FOREIGN, LOADING }
+
+    private CoreProtectHistory history;
     private final SpawnGatePlugin plugin;
     private final NamespacedKey entityOwnerKey;
 
@@ -21,11 +26,20 @@ public class ProtectionManager {
         this.entityOwnerKey = new NamespacedKey(plugin, "placed_by");
     }
 
+    public void enableHistory(Plugin coreProtect) {
+        history = CoreProtectHistory.connect(plugin, coreProtect, this);
+    }
+
+    public void prepareHistory(Player player) {
+        if (history != null && isRestricted(player)) history.ready(player.getChunk());
+    }
+
     public String getPlacedBy(Block block) {
         return block.getChunk().getPersistentDataContainer().get(blockKey(block), PersistentDataType.STRING);
     }
 
     public void setPlacedBy(Block block, String owner) {
+        if (history != null) history.changed(block);
         setOwner(block.getChunk().getPersistentDataContainer(), blockKey(block), owner);
     }
 
@@ -51,16 +65,22 @@ public class ProtectionManager {
         }
     }
 
-    public boolean isProtectedFrom(Player player, Block block) {
-        return isProtectedFrom(player, getPlacedBy(block));
+    public Access access(Player player, Block block) {
+        String owner = getPlacedBy(block);
+        if (owner == null && history != null && isRestricted(player) && !history.ready(block.getChunk())) {
+            return Access.LOADING;
+        }
+        return access(player, owner);
     }
 
-    public boolean isProtectedFrom(Player player, Entity entity) {
-        return isProtectedFrom(player, getPlacedBy(entity));
+    public Access access(Player player, Entity entity) {
+        return access(player, getPlacedBy(entity));
     }
 
-    private boolean isProtectedFrom(Player player, String owner) {
-        return owner != null && !owner.equals(player.getUniqueId().toString()) && isRestricted(player);
+    private Access access(Player player, String owner) {
+        if (owner == null || owner.equals(player.getUniqueId().toString())
+                || owner.equalsIgnoreCase("name:" + player.getName())) return Access.ALLOWED;
+        return isRestricted(player) ? Access.FOREIGN : Access.ALLOWED;
     }
 
     private boolean isRestricted(Player player) {
